@@ -91,50 +91,53 @@ fn cell(c: u32) usize {
 
 const Cluster = struct { len: usize, cells: usize };
 
-// Controls removed during rendering must not separate an emoji from a
-// variation selector, a regional pair, or the next element of a ZWJ chain.
-fn skipControls(s: []const u8, start: usize) usize {
-    var i = start;
-    while (i < s.len) {
-        if (s[i] >= 32 and s[i] != 127 and s[i] != 0xc2) break;
-        const rune = decode(s[i..]);
-        if (!plain.dropped(rune.cp)) break;
-        i += rune.len;
+const Slice = struct {
+    rest: []const u8,
+
+    fn peek(self: *Slice) []const u8 {
+        return self.rest;
     }
-    return i;
+
+    fn advance(self: *Slice, n: usize) void {
+        self.rest = self.rest[n..];
+    }
+};
+
+/// Read a display cluster from a nonempty stream of plain text slices.
+/// Style boundaries and discarded controls do not split a joined emoji.
+/// The byte count excludes markup delimiters skipped by the stream.
+pub fn nextCluster(stream: anytype) Cluster {
+    const first = decode(stream.peek());
+    stream.advance(first.len);
+    var result: Cluster = .{ .len = first.len, .cells = cell(first.cp) };
+    const emoji_sequence = emoji(first.cp);
+    var allow_flag_pair = regional(first.cp);
+    var after_joiner = false;
+    while (true) {
+        const text = stream.peek();
+        if (text.len == 0) break;
+        const next = decode(text);
+        if (!plain.dropped(next.cp)) {
+            if (after_joiner) {
+                if (!emoji_sequence or !emoji(next.cp)) break;
+                result.cells = @max(result.cells, cell(next.cp));
+                after_joiner = false;
+            } else if (extend(next.cp)) {
+                if ((next.cp == 0xfe0f or next.cp == 0x20e3) and result.cells != 0) result.cells = 2;
+            } else if (next.cp == 0x200d) {
+                after_joiner = true;
+            } else if (!(allow_flag_pair and regional(next.cp))) break;
+            allow_flag_pair = false;
+        }
+        stream.advance(next.len);
+        result.len += next.len;
+    }
+    return result;
 }
 
-fn cluster(s: []const u8) Cluster {
-    const first = decode(s);
-    var i = skipControls(s, first.len);
-    var cells = cell(first.cp);
-    const emoji_sequence = emoji(first.cp);
-    if (regional(first.cp) and i < s.len) {
-        const next = decode(s[i..]);
-        if (regional(next.cp)) i = skipControls(s, i + next.len);
-    }
-    while (i < s.len) {
-        const next = decode(s[i..]);
-        if (extend(next.cp)) {
-            if ((next.cp == 0xfe0f or next.cp == 0x20e3) and cells > 0) cells = @max(cells, 2);
-            i = skipControls(s, i + next.len);
-        } else if (next.cp == 0x200d) {
-            const after = skipControls(s, i + next.len);
-            if (after >= s.len) {
-                i = after;
-                break;
-            }
-            const joined = decode(s[after..]);
-            // Only join emoji; ordinary letters on either side remain separate.
-            if (!emoji_sequence or !emoji(joined.cp)) {
-                i = after;
-                break;
-            }
-            i = skipControls(s, after + joined.len);
-            cells = @max(cells, cell(joined.cp));
-        } else break;
-    }
-    return .{ .len = i, .cells = cells };
+fn cluster(text: []const u8) Cluster {
+    var stream: Slice = .{ .rest = text };
+    return nextCluster(&stream);
 }
 
 /// Maximum display width of any line. Tabs count as one cell; other C0/C1

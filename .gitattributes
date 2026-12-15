@@ -1,3 +1,4 @@
 # zig fmt expects LF even when Git is configured with core.autocrlf=true.
 *.zig text eol=lf
 *.zon text eol=lf
+*.sh text eol=lf

@@ -10,6 +10,8 @@ pub const Column = struct {
     header: []const u8,
     alignment: Alignment = .left,
     style: Style = .{},
+    /// Interpret bracketed markup only in this column's data cells.
+    markup: bool = false,
 };
 
 pub const Table = struct {
@@ -116,7 +118,12 @@ const Widths = struct {
 fn naturalWidth(table: Table, column: usize) usize {
     var natural = @max(1, display.width(table.columns[column].header));
     for (table.rows) |row| {
-        if (column < row.len) natural = @max(natural, display.width(row[column]));
+        if (column >= row.len) continue;
+        const cells = if (table.columns[column].markup)
+            @import("markup.zig").lineWidth(row[column])
+        else
+            display.width(row[column]);
+        natural = @max(natural, cells);
     }
     return natural;
 }
@@ -163,7 +170,12 @@ fn renderRow(ctx: Context, layout: *const Layout, vertical: []const u8, row: ?[]
                 lineAt(rowCell(layout.table, row, index), line_index);
             const style = if (row == null) layout.table.header_style else column.style;
             if (layout.padding != 0) try ctx.repeat(" ", layout.padding, style);
-            try ctx.cell(line, widths.take(index), column.alignment, style);
+            const cells = widths.take(index);
+            if (row != null and column.markup) {
+                try ctx.markupCell(line, cells, column.alignment, style);
+            } else {
+                try ctx.cell(line, cells, column.alignment, style);
+            }
             if (layout.padding != 0) try ctx.repeat(" ", layout.padding, style);
             if (vertical.len != 0) try ctx.styled(vertical, layout.table.border_style);
         }

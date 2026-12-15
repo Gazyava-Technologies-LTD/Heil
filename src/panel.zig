@@ -4,6 +4,7 @@ const Context = context.Context;
 const Style = @import("style.zig").Style;
 const display = @import("width.zig");
 const Error = std.Io.Writer.Error;
+const rich = @import("markup.zig");
 
 pub const Rule = struct {
     title: []const u8 = "",
@@ -23,6 +24,8 @@ pub const Panel = struct {
     expand: bool = true,
     /// Break long lines at spaces, then at cluster boundaries. Disable to clip.
     wrap: bool = true,
+    /// Parse each explicit line of the body as trusted inline markup.
+    markup: bool = false,
 };
 
 pub fn rule(ctx: Context, options: Rule) Error!void {
@@ -52,8 +55,11 @@ fn divider(ctx: Context, width: usize, options: Rule) Error!void {
 
 pub fn render(ctx: Context, panel: Panel) Error!void {
     if (ctx.width == 0) return;
-    const natural = @max(display.width(panel.body), display.width(context.firstLine(panel.title)) +| 2);
-    const width = if (panel.expand) ctx.width else @min(ctx.width, natural +| 4);
+    const width = if (panel.expand) ctx.width else fit: {
+        const body = if (panel.markup) rich.lineWidth(panel.body) else display.width(panel.body);
+        const title = display.width(context.firstLine(panel.title)) +| 2;
+        break :fit @min(ctx.width, @max(body, title) +| 4);
+    };
     const framed = width >= 3;
     const edge: usize = if (width >= 6) 2 else @intFromBool(framed);
     const inner = width - 2 * edge;
@@ -73,30 +79,18 @@ pub fn render(ctx: Context, panel: Panel) Error!void {
 
     var lines = std.mem.splitScalar(u8, panel.body, '\n');
     while (lines.next()) |line| {
-        var rest = line;
+        var content = if (panel.markup)
+            rich.Line.init(line, panel.style)
+        else
+            rich.Line.literal(line, panel.style);
         while (true) {
-            var part = rest;
-            if (panel.wrap) {
-                part = display.prefix(rest, inner);
-                if (part.len == 0) {
-                    // A double-width glyph cannot fit in a one-cell interior.
-                    // Consume that cluster and let cell() show an ellipsis.
-                    part = display.prefix(rest, 2);
-                } else if (part.len < rest.len and rest[part.len] != ' ') {
-                    if (std.mem.findScalarLast(u8, part, ' ')) |space| {
-                        if (space != 0) part = part[0..space];
-                    }
-                }
-            }
             if (framed) try ctx.styled(if (ctx.ascii) "|" else "│", style);
             if (edge == 2) try ctx.writer.writeByte(' ');
-            try ctx.cell(part, inner, panel.alignment, panel.style);
+            const more = try content.row(ctx, inner, panel.alignment, panel.wrap);
             if (edge == 2) try ctx.writer.writeByte(' ');
             if (framed) try ctx.styled(if (ctx.ascii) "|" else "│", style);
             try ctx.writer.writeByte('\n');
-            if (part.len == rest.len) break;
-            rest = std.mem.trimStart(u8, rest[part.len..], " ");
-            if (rest.len == 0) break;
+            if (!more) break;
         }
     }
 
