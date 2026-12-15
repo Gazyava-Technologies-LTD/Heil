@@ -44,6 +44,26 @@ pub const Context = struct {
         try @import("table.zig").render(self, options);
     }
 
+    /// Link a literal caption to a web URL. Pipes retain the URL in parentheses.
+    pub fn link(self: Context, label: []const u8, url: []const u8) Error!void {
+        try @import("link.zig").render(self, label, url, .{});
+    }
+
+    /// Lay out single-line items in as many columns as will fit.
+    pub fn columns(self: Context, options: @import("columns.zig").Columns) Error!void {
+        try @import("columns.zig").render(self, options);
+    }
+
+    /// Print the supported Markdown subset, including fenced Zig examples.
+    pub fn markdown(self: Context, source: []const u8) Error!void {
+        try @import("markdown.zig").render(self, source);
+    }
+
+    /// Validate one JSON document before emitting its highlighted representation.
+    pub fn json(self: Context, source: []const u8) @import("json.zig").Error!void {
+        try @import("json.zig").render(self, source);
+    }
+
     pub fn progress(self: Context, options: @import("progress.zig").Progress) Error!void {
         try @import("progress.zig").render(self, options);
     }
@@ -105,6 +125,12 @@ pub const Context = struct {
         try style.start(self.writer, self.mode);
         try self.writer.splatBytesAll(glyph, count);
         try style.end(self.writer, self.mode);
+    }
+
+    /// Fit trusted inline markup, reserving space only for visible glyphs.
+    pub fn markupCell(self: Context, value: []const u8, cells: usize, alignment: Alignment, style: Style) Error!void {
+        var line = @import("markup.zig").Line.init(firstLine(value), style);
+        _ = try line.row(self, cells, alignment, false);
     }
 
     /// Fit the first line into exactly `cells` columns, including padding.

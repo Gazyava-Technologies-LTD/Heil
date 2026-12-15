@@ -11,6 +11,9 @@ pub const Panel = @import("panel.zig").Panel;
 pub const Rule = @import("panel.zig").Rule;
 pub const Column = @import("table.zig").Column;
 pub const Table = @import("table.zig").Table;
+pub const Columns = @import("columns.zig").Columns;
+pub const JsonError = @import("json.zig").Error;
+pub const MultiProgress = @import("progress.zig").MultiProgress;
 pub const Progress = @import("progress.zig").Progress;
 pub const Live = @import("progress.zig").Live;
 pub const Node = @import("tree.zig").Node;
@@ -18,6 +21,8 @@ pub const Syntax = @import("syntax.zig").Syntax;
 
 /// Approximate the number of terminal cells on the widest plain text line.
 pub const width = @import("width.zig").width;
+/// Measure inline markup, excluding formatting tags.
+pub const markupWidth = @import("markup.zig").width;
 /// Return a borrowed prefix that fits on one line within a cell budget.
 pub const prefix = @import("width.zig").prefix;
 
@@ -30,6 +35,10 @@ test {
     _ = @import("progress.zig");
     _ = @import("tree.zig");
     _ = @import("syntax.zig");
+    _ = @import("columns.zig");
+    _ = @import("link.zig");
+    _ = @import("markdown.zig");
+    _ = @import("json.zig");
     _ = @import("inspect.zig");
 }
 

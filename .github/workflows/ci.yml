@@ -22,3 +22,4 @@ jobs:
       - run: zig fmt --check build.zig build.zig.zon src examples
       - run: zig build test --summary all
       - run: zig build demo -- --plain --ascii --width=40
+      - run: zig build demo -- --report --live --plain

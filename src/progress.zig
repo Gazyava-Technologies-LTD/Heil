@@ -4,6 +4,7 @@ const context = @import("context.zig");
 const Context = context.Context;
 const Style = @import("style.zig").Style;
 const display = @import("width.zig");
+const Error = std.Io.Writer.Error;
 
 pub const Progress = struct {
     label: []const u8 = "",
@@ -57,6 +58,76 @@ pub const Live = struct {
         try self.ctx.writer.writeAll("\r\x1b[2K");
         // Leave the last column empty so the terminal cannot auto-wrap the line.
         try writeLine(self.ctx, progress, self.ctx.width -| 1);
+    }
+};
+
+/// Displays a block of progress rows starting at the current terminal line.
+/// Keep the block within the viewport and reserve this writer for it until
+/// finish or clear. Each call consumes its items without retaining the slice.
+pub const MultiProgress = struct {
+    ctx: Context,
+    rows: usize = 0,
+    cursor_row: usize = 0,
+
+    pub fn init(ctx: Context) MultiProgress {
+        return .{ .ctx = ctx };
+    }
+
+    /// Replace the current block and flush it for immediate display.
+    /// An empty slice clears the block.
+    pub fn update(self: *MultiProgress, items: []const Progress) Error!void {
+        if (!self.ctx.interactive or self.ctx.width <= 1) return;
+        if (items.len == 0) return self.clear();
+        try self.draw(items);
+        try self.ctx.flush();
+    }
+
+    /// Commit the supplied rows and release the terminal block. Redirected
+    /// output receives one plain line per item. An empty slice clears the block.
+    pub fn finish(self: *MultiProgress, items: []const Progress) Error!void {
+        if (items.len == 0) return self.clear();
+        if (self.ctx.interactive and self.ctx.width > 1) {
+            try self.draw(items);
+            try self.ctx.writer.writeAll("\r\n");
+            self.rows = 0;
+            self.cursor_row = 0;
+        } else {
+            var ctx = self.ctx;
+            ctx.mode = .none;
+            for (items) |item| try render(ctx, item);
+        }
+        try self.ctx.flush();
+    }
+
+    /// Erase the tracked rows and leave the cursor at the start of the block.
+    pub fn clear(self: *MultiProgress) Error!void {
+        if (self.rows == 0) return;
+        try self.draw(&.{});
+        try self.ctx.flush();
+    }
+
+    fn draw(self: *MultiProgress, items: []const Progress) Error!void {
+        const writer = self.ctx.writer;
+        try self.moveUp(0);
+        for (0..@max(self.rows, items.len)) |row| {
+            if (row > 0) {
+                // Move inside the old block. Use LF only when adding rows so
+                // that the terminal can scroll if the block reaches the bottom.
+                try writer.writeAll(if (row < self.rows) "\x1b[B" else "\n");
+                self.cursor_row = row;
+            }
+            self.rows = @max(self.rows, row + 1);
+            try writer.writeAll("\r\x1b[2K");
+            if (row < items.len) try writeLine(self.ctx, items[row], self.ctx.width -| 1);
+        }
+        try self.moveUp(items.len -| 1);
+        self.rows = items.len;
+    }
+
+    fn moveUp(self: *MultiProgress, row: usize) Error!void {
+        if (self.cursor_row == row) return;
+        try self.ctx.writer.print("\x1b[{d}A", .{self.cursor_row - row});
+        self.cursor_row = row;
     }
 };
 
@@ -197,4 +268,112 @@ test "one column terminals retain the final status without redrawing" {
     try live.update(.{ .completed = 1, .total = 2 });
     try live.finish(.{ .completed = 2, .total = 2 });
     try std.testing.expectEqualStrings("✓\n", writer.buffered());
+}
+
+test "multi progress grows, updates and shrinks within its terminal block" {
+    var buffer: [256]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    var multi = MultiProgress.init(.{ .writer = &writer, .interactive = true, .ascii = true });
+    const build: Progress = .{ .label = "Build", .completed = 1, .total = 2, .bar_width = 0 };
+    var scan: Progress = .{ .label = "Scan", .completed = 1, .total = 0 };
+
+    try writer.writeAll("Header\n");
+    try multi.update(&.{build});
+    try std.testing.expectEqualStrings("Header\n\r\x1b[2KBuild 50%", writer.buffered());
+
+    writer.end = 0;
+    try multi.update(&.{ build, scan });
+    try std.testing.expectEqualStrings("\r\x1b[2KBuild 50%\n\r\x1b[2KScan /", writer.buffered());
+
+    writer.end = 0;
+    scan.completed += 1;
+    try multi.update(&.{ build, scan });
+    try std.testing.expectEqualStrings("\x1b[1A\r\x1b[2KBuild 50%\x1b[B\r\x1b[2KScan -", writer.buffered());
+
+    writer.end = 0;
+    try multi.update(&.{build});
+    try std.testing.expectEqualStrings("\x1b[1A\r\x1b[2KBuild 50%\x1b[B\r\x1b[2K\x1b[1A", writer.buffered());
+
+    writer.end = 0;
+    try multi.finish(&.{ build, scan });
+    try multi.clear();
+    try std.testing.expectEqualStrings("\r\x1b[2KBuild 50%\n\r\x1b[2KScan -\r\n", writer.buffered());
+}
+
+test "multi progress can clear and finish early without adding lines" {
+    var buffer: [256]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    var multi = MultiProgress.init(.{ .writer = &writer, .interactive = true, .ascii = true });
+    const item: Progress = .{ .completed = 1, .total = 0 };
+    try multi.clear();
+    try multi.finish(&.{});
+    try std.testing.expectEqualStrings("", writer.buffered());
+
+    try multi.update(&.{ item, item });
+    writer.end = 0;
+    try multi.clear();
+    try multi.clear();
+    try std.testing.expectEqualStrings("\x1b[1A\r\x1b[2K\x1b[B\r\x1b[2K\x1b[1A", writer.buffered());
+
+    writer.end = 0;
+    try multi.update(&.{item});
+    try multi.finish(&.{});
+    try std.testing.expectEqualStrings("\r\x1b[2K/\r\x1b[2K", writer.buffered());
+
+    writer.end = 0;
+    try multi.finish(&.{item});
+    try std.testing.expectEqualStrings("\r\x1b[2K/\r\n", writer.buffered());
+}
+
+test "redirected multi progress writes only its final items without ANSI" {
+    var buffer: [128]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    var multi = MultiProgress.init(.{ .writer = &writer, .mode = .ansi16, .ascii = true });
+    const build: Progress = .{ .label = "Build", .completed = 2, .total = 2, .bar_width = 2 };
+    const scan: Progress = .{ .label = "Scan", .completed = 1, .total = 0 };
+    try multi.update(&.{build});
+    try multi.update(&.{ build, scan });
+    try multi.clear();
+    try multi.finish(&.{});
+    try std.testing.expectEqualStrings("", writer.buffered());
+
+    try multi.finish(&.{ scan, build });
+    try std.testing.expectEqualStrings("Scan /\nBuild == 100%\n", writer.buffered());
+}
+
+test "multi progress fits narrow terminals and flushes redraws" {
+    var buffer: [128]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    var narrow = MultiProgress.init(.{ .writer = &writer, .width = 2, .interactive = true, .ascii = true });
+    const item: Progress = .{ .label = "Wide name", .completed = 2, .total = 2 };
+    try narrow.update(&.{ item, item });
+    try std.testing.expectEqualStrings("\r\x1b[2K+\n\r\x1b[2K+", writer.buffered());
+
+    writer.end = 0;
+    var single_column = MultiProgress.init(.{ .writer = &writer, .width = 1, .interactive = true, .ascii = true });
+    try single_column.update(&.{ item, item });
+    try single_column.finish(&.{ item, item });
+    try std.testing.expectEqualStrings("+\n+\n", writer.buffered());
+
+    var sink = std.Io.Writer.Discarding.init(&buffer);
+    var multi = MultiProgress.init(.{ .writer = &sink.writer, .interactive = true, .ascii = true });
+    try multi.update(&.{ item, item });
+    try std.testing.expectEqual(@as(usize, 0), sink.writer.end);
+    const count = sink.count;
+    try multi.clear();
+    try std.testing.expectEqual(@as(usize, 0), sink.writer.end);
+    try std.testing.expect(sink.count > count);
+}
+
+test "multi progress can clear after a row fails to render" {
+    var buffer: [128]u8 = undefined;
+    var writer = std.Io.Writer.fixed(buffer[0..12]);
+    var multi = MultiProgress.init(.{ .writer = &writer, .interactive = true, .ascii = true });
+    const item: Progress = .{ .completed = 1, .total = 0 };
+    try std.testing.expectError(error.WriteFailed, multi.update(&.{ item, item }));
+    try std.testing.expectEqualStrings("\r\x1b[2K/\n\r\x1b[2K", writer.buffered());
+
+    writer = .fixed(&buffer);
+    try multi.clear();
+    try std.testing.expectEqualStrings("\x1b[1A\r\x1b[2K\x1b[B\r\x1b[2K\x1b[1A", writer.buffered());
 }
