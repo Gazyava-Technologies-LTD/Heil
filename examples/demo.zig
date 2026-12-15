@@ -1,5 +1,6 @@
 //! Run with zig build demo -- --help.
 const std = @import("std");
+const builtin = @import("builtin");
 const heil = @import("heil");
 
 pub fn main(init: std.process.Init) !void {
@@ -26,8 +27,11 @@ pub fn main(init: std.process.Init) !void {
             const width = try std.fmt.parseInt(u16, arg["--width=".len..], 10);
             if (width == 0) return error.InvalidWidth;
             con.width = width;
+        } else if (std.mem.eql(u8, arg, "--target")) {
+            try con.text(@tagName(builtin.os.tag) ++ "-" ++ @tagName(builtin.cpu.arch) ++ "\n");
+            return con.flush();
         } else if (std.mem.eql(u8, arg, "--help")) {
-            try con.text("heil-demo [--color | --plain] [--ascii] [--width=N] [--live] [--report]\n");
+            try con.text("heil-demo [--color | --plain] [--ascii] [--width=N] [--live] [--report] [--target]\n");
             return con.flush();
         } else return error.UnknownOption;
     }

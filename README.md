@@ -16,6 +16,20 @@ zig build test
 
 [The gallery](examples/demo.zig) uses sample data. Add `--live` to watch the packaging step update in place. Redirect it to a file and only the final progress line is written.
 
+## Native builds and releases
+
+[GitHub Actions](https://github.com/Gazyava-Technologies-LTD/Heil/actions/workflows/ci.yml) builds, tests and runs the demo on native x86-64 and ARM64 runners for Linux, macOS and Windows. Each target uses a baseline CPU instruction set. The executable reports its compiled platform with `heil-demo --target`.
+
+| Platform | x86-64 | ARM64 | Format |
+| --- | --- | --- | --- |
+| Windows | `windows-x86_64` | `windows-aarch64` | ZIP |
+| macOS | `macos-x86_64` (Intel) | `macos-aarch64` (Apple Silicon) | tar.gz |
+| Linux | `linux-x86_64` | `linux-aarch64` | tar.gz |
+
+Download an archive from a successful workflow run or the [releases page](https://github.com/Gazyava-Technologies-LTD/Heil/releases). Extract it and run `bin/heil-demo --report --live` (`bin\heil-demo.exe` on Windows). The demo binary works without a Zig installation. The same archive contains the Zig module, build files, examples, documentation and license.
+
+Pull requests, pushes to `main` and manual runs produce build artifacts. Each run verifies all six archives and writes `SHA256SUMS`. Only pushing a version tag matching `build.zig.zon`, such as `v0.2.0`, publishes a GitHub Release. Publication waits for all native tests and archive checks.
+
 ## Add Heil to a project
 
 From the directory containing your application's `build.zig.zon`, fetch a pinned revision.
